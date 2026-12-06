@@ -188,3 +188,159 @@ That is this M2 (v5 zip, Build #6).
   `git add -A`, commit `"M2: animations, fighting stance, all 13 macros"`,
   push, then Build #6 in Unity Cloud — check its commit hash is the
   NEW one, not `7a723cd`.
+
+## Build #6 phone result — M2 WAS NEVER TESTED (commit mismatch, not an M2 code failure)
+
+User screenshot (S24 Ultra, after installing the Build #6 APK): Duel Hall
+loads, HUD reads "175 HP • BOT 185", buttons SG1/SG2/BLOCK/DASH/FLIP/SLASH/
+SHOOT visible — but the female character is BALD, NAKED except black
+bra/panties, bare feet, arms straight out in a T-pose, facing camera.
+No outfit, no hair, no shoes, no sword/gun props, no fighting stance.
+
+That is EXACTLY what v4 code looks like — and the Build #6 full log
+proves it:
+- Build #6: buildNumber 6, scmCommitId
+  `7a723cd9509d90949e0ee0405f49a14edbae6b15` (log lines 77, 91, 3863),
+  buildStartTime 2026-12-06 11:36:55 +0000, `Finished: SUCCESS`, no scene
+  errors, no CS errors.
+- Commit `7a723cd` is V4 (scene Transform fix), NOT M2. The M2 commit is
+  `ecfdc45f75cc111d3af235ec4b6e3f4fa351d863` (confirmed as GitHub HEAD via
+  `git ls-remote` on 2026-12-06; the GitHub Actions run for it failed only
+  on the GameCI licence — Unity Cloud never built it).
+- Build #6 was triggered before the M2 push landed, so Unity Cloud pinned
+  the old commit. The log contains ZERO mentions of FighterRig,
+  ProceduralAnimator, TownBuilder or SoundBank.
+- The screenshot's HUD format ("175 HP • BOT 185") is the v4 HudText,
+  not M2's ("GUNZ M2 • DUEL • YOU … HP …"). Corroborates the log.
+
+Audit of the M2 spawn path (2026-12-06, after the screenshot) found NO
+fatal wiring gap:
+- `GameBootstrap.SpawnFighter` (GameBootstrap.cs): Resources.Load of
+  `Base/Superhero_Female_FullBody` (file exists on disk, exact case) →
+  Instantiate → wrapper + CharacterController → `Animator` added if
+  missing → `ProceduralAnimator` added via `?? AddComponent` (Awake runs
+  synchronously: FighterRig added + Setup + ApplySlimming, weapons built
+  on HandR) → `pc/bc.Animator = proc` → `OutfitAssembler.ApplySet(anim,
+  look, female)` (player: equipped set, default `clan_war`; bots:
+  `clan_war`) → hair via FighterRig.Head by name (`Hair_Long` exists).
+- `PlayerController.FeedAnimator` / `BotController.FeedAnimator` feed
+  MoveSpeed/Grounded/Dashing/Tumbling/Blocking/Weapon/SwordCharge every
+  frame and call PlaySlash/PlayShoot/PlayReload/PlayFlip/PlayHurt/
+  PlayDeath. No code resets the pose after ProceduralAnimator except its
+  own LateUpdate ResetPose-then-repose. The added Animator has no
+  controller, so it cannot force a T-pose.
+- `FighterRig` bone names verified against the FBX binary strings — all
+  20 names match exactly (pelvis, spine_01/02/03, neck_01, Head,
+  clavicle_l/r, upperarm_l/r, lowerarm_l/r, hand_l/r, thigh_l/r,
+  calf_l/r, foot_l/r).
+- `OutfitSets.Find` falls back to `clan_war`; `ResolvePiece` maps
+  Female_→Male_; all Clan War mix pieces exist on disk with exact case;
+  `DressPieces` skips a missing piece with a warning instead of aborting
+  the whole outfit. Shoes = `Female_Ranger_Feet`, in the set.
+- All 24 C# files re-stub-compiled clean on 2026-12-06 (only the 3
+  pre-existing unused-field warnings in TouchControlsUI.cs). Scenes still
+  parse; every Transform still has a correct `m_GameObject`; manifest
+  still has no URP; EditorBuildSettings still lists Lobby then DuelHall.
+- Minor robustness notes (NOT the cause of the screenshot, NOT fixed in
+  a new zip): the hair block relies on FighterRig having been added by
+  ProceduralAnimator.Awake (true, but implicit), and the outfit try/catch
+  wraps ApplySet AND hair together, so an ApplySet exception would skip
+  hair too. If Build #7 still shows a naked fighter, split that
+  try/catch and add FighterRig explicitly in SpawnFighter before
+  anything else.
+
+Conclusion: NO v6 zip was made — there is no M2 code fix to ship. The
+next step is Build #7 in Unity Cloud on commit `ecfdc45`, verifying
+Build #7's page/log shows `ecfdc45` (not `7a723cd`) before installing.
+M2 has still never been seen on a real phone; the user's Build #7 test
+is the first real M2 verdict.
+
+## Build #7 result (2026-12-06) — M2 still T-poses on the real phone
+
+- Build #7 WAS the first real M2 test: built from commit `ecfdc45` in
+  Unity Cloud (verified via the commit-hash override). It still shows
+  the same naked / bald / barefoot female in a T-pose, no sword or gun,
+  HUD "175 HP • BOT 185". So the M2 code genuinely fails at runtime on
+  the phone — this is NOT another wrong-commit case (Build #6 was
+  `7a723cd` = v4; Build #7 was `ecfdc45` = M2).
+- The spawn-path audit found no fatal wiring gap on paper, so the next
+  step is diagnostics, NOT another blind fix (the v1.15–v1.22 pattern).
+
+## Logcat attempt — confirmed useless (2026-12-06)
+
+- User ran `logcat -d > ~/gunz-crash.txt` in Termux twice. File is
+  **434 lines, `grep -i gunz` returns ZERO lines.** Termux on a
+  non-rooted phone can only read its own logs, not Unity's — as
+  predicted. Do NOT ask for logcat again.
+
+## v6 debug build — on-screen spawn diagnostics (Build #8-debug)
+
+Goal: see the actual spawn/outfit error ON THE PHONE SCREEN, so the
+user screenshots it instead of guessing.
+
+- `GunzDebugOverlay.cs` (already existed locally, untracked, created
+  2026-12-06 18:35 UTC — it was NEVER in GitHub commit `ecfdc45`,
+  which is why Build #7 had no diagnostics): upgraded to the v6 spec.
+  It subscribes to `Application.logMessageReceived` and shows, in a
+  semi-transparent box top-left (sortingOrder 999, always on top):
+  `RES body/hair/base` load check, ProceduralAnimator count, player
+  rig bones found/20 + missing bone names, right-arm euler + degrees
+  from bind at Update AND at EndOfFrame (arm stuck at 0 deg = the
+  animator never posed the fighter; arm moving = animator runs and
+  the stance vectors are wrong), outfit piece roots / skinned meshes,
+  Hair YES/NO, Sword YES on/off/NO, Gun YES on/off/NO, Animator
+  controller/avatar, the **last 12 `[Gunz]` log lines newest first
+  with timestamps**, and the last 5 errors. The same report is written
+  to `Application.persistentDataPath/gunz-debug.txt` every 0.25 s.
+  Added in BOTH scenes: `LobbyBootstrap.Start` (top) and
+  `GameBootstrap.Start` (moved to the TOP of Start, before any spawn,
+  so the spawn logs are captured, not missed).
+- `GameBootstrap.SpawnFighter`: `[Gunz]` logging added at every step
+  — base load OK + path, bones found/20 + missing names + rigReady +
+  slimmed height, ProceduralAnimator present/enabled, sword/gun props
+  found, set being dressed, hair added / skipped / not found.
+  Two pre-identified robustness fixes from the Build #7 audit were
+  applied (not a rewrite): FighterRig is now added EXPLICITLY in
+  SpawnFighter before ProceduralAnimator instead of relying on
+  ProceduralAnimator.Awake to add it implicitly, and the outfit and
+  hair try/catches are now SEPARATE, so an ApplySet exception can no
+  longer skip the hair.
+- `FighterRig`: new `FoundBoneCount()` and `MissingBoneNames()`
+  (20 bones by name).
+- `ProceduralAnimator.BuildWeapons`: logs sword/gun built + which hand.
+- `OutfitAssembler.ApplySet`: logs set id, resolved vs dressed counts.
+- No spawn/outfit logic was changed otherwise. This is a DIAGNOSTIC
+  build — it is not expected to fix the T-pose, only to show why.
+
+### What to look for on screen (Build #8)
+
+Screenshot the yellow debug box in the Duel Hall and read:
+1. `RES body=OK hair=OK base=OK` — if any says NULL, the Resources
+   path is wrong and nothing can dress/pose.
+2. `PlayerRig: bones=X/20 missing=...` — X < 20 names the missing bones.
+3. `ARM deg from bind:` — 0.0 at both Update and EndOfFrame means the
+   procedural animator never ran; a changing value means it runs.
+4. `OutfitPieceRoots: N` — 0 means no outfit piece dressed at all.
+5. The `-- [Gunz] log --` section — the exact step that failed, e.g.
+   "Outfit failed", "Hair skipped", "Base character not found", or
+   "Outfit set=clan_war resolved=5 dressed=0".
+6. If the `-- [Gunz] log --` section says "(no [Gunz] lines
+   captured)", the spawn code never logged — that is itself the answer.
+
+### Verification (2026-12-06, no Editor here)
+
+- All 25 C# files stub-compile clean with `mcs -langversion:latest`
+  against a recreated minimal Unity stub in `/tmp/unity-stub/` (the
+  old stub was wiped; the 29 errors on the first pass were all stub
+  gaps, e.g. `RectTransform`, `EventTrigger`, `Mathf.Exp`,
+  `Physics.Raycast` overloads — all fixed in the stub, none in game
+  code). Only the 3 pre-existing unused-field warnings in
+  `TouchControlsUI.cs`.
+- Both scenes: every Transform has a correct `m_GameObject`;
+  `m_GameObject` fileIDs resolve. EditorBuildSettings still lists
+  Lobby then DuelHall, both enabled. `Packages/manifest.json` still
+  has no URP. All Resources paths used by the spawn/diagnostics exist
+  on disk with exact case.
+- NOT verified: the overlay has never been seen on a real phone; the
+  T-pose cause is still unknown until Build #8's screenshot lands.
+  Do NOT promise Build #8 fixes anything — it only shows the error.

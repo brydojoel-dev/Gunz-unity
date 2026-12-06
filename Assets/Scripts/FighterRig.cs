@@ -109,6 +109,41 @@ namespace Gunz
             return bindLocal.TryGetValue(bone, out var q) ? q : Quaternion.identity;
         }
 
+        // v6 diagnostics: how many of the 20 rig bones were found by name.
+        public int FoundBoneCount()
+        {
+            int n = 0;
+            foreach (var t in new[]
+            {
+                Pelvis, Spine1, Spine2, Spine3, Neck, Head,
+                ClavicleL, ClavicleR, UpperArmL, UpperArmR, LowerArmL, LowerArmR,
+                HandL, HandR, ThighL, ThighR, CalfL, CalfR, FootL, FootR
+            }) if (t != null) n++;
+            return n;
+        }
+
+        // v6 diagnostics: comma-separated names of bones NOT found, or "none".
+        public string MissingBoneNames()
+        {
+            string[] names =
+            {
+                "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "Head",
+                "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r",
+                "lowerarm_l", "lowerarm_r", "hand_l", "hand_r",
+                "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"
+            };
+            Transform[] bones =
+            {
+                Pelvis, Spine1, Spine2, Spine3, Neck, Head,
+                ClavicleL, ClavicleR, UpperArmL, UpperArmR, LowerArmL, LowerArmR,
+                HandL, HandR, ThighL, ThighR, CalfL, CalfR, FootL, FootR
+            };
+            var missing = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < names.Length; i++)
+                if (bones[i] == null) missing.Add(names[i]);
+            return missing.Count == 0 ? "none" : string.Join(",", missing);
+        }
+
         /// <summary>
         /// Aim a limb: rotate the bone so the direction to its child points
         /// at <paramref name="desiredWorldDir"/>. Works in parent space, so

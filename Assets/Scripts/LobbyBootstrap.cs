@@ -16,6 +16,11 @@ namespace Gunz
 
         void Start()
         {
+            // DEBUG ONLY (Build #8-debug): same on-screen diagnostics in
+            // the Lobby, so the user can screenshot the RES check before
+            // ever tapping PLAY. Delete before any release build.
+            gameObject.AddComponent<GunzDebugOverlay>();
+
             var canvasGo = new GameObject("LobbyUI");
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;

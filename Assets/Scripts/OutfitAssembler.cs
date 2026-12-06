@@ -92,6 +92,9 @@ namespace Gunz
             if (look.UseHood)
                 resolved.Add(OutfitSets.ResolvePiece("Female_Ranger_Head_Hood", female));
             var roots = DressPieces(baseAnimator, resolved.ToArray());
+            // v6 diagnostics: how many pieces actually dressed vs resolved.
+            Debug.Log("[Gunz] Outfit set=" + look.SetId + " resolved=" + resolved.Count
+                + " dressed=" + roots.Count + " accessory=" + look.Accessory);
             // Tint: body pieces get the set colour, pauldrons/hood the trim.
             foreach (var root in roots)
             {

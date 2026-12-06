@@ -335,6 +335,10 @@ namespace Gunz
             var hand = rig.HandR ?? rig.LowerArmR ?? transform;
             swordProp = BuildSword(hand);
             shotgunProp = BuildShotgun(hand);
+            // v6 diagnostics: was there a hand to put them in at all?
+            Debug.Log("[Gunz] Weapons built: sword=" + (swordProp != null)
+                + " gun=" + (shotgunProp != null)
+                + " hand=" + (hand != null ? hand.name : "NULL"));
         }
 
         private static Material GoldMat()

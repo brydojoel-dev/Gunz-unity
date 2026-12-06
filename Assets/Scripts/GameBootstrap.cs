@@ -24,6 +24,12 @@ namespace Gunz
 
         void Start()
         {
+            // DEBUG ONLY (Build #8-debug): on-screen spawn diagnostics.
+            // Added FIRST, before any spawn, so the [Gunz] spawn log
+            // lines are captured by the overlay instead of missed.
+            // Delete this line + GunzDebugOverlay.cs before any release build.
+            gameObject.AddComponent<GunzDebugOverlay>();
+
             macroSequencer = new MacroSequencer();
             sounds = gameObject.AddComponent<SoundBank>();
             GameMode.EquippedSetId = PlayerPrefs.GetString("gunz_equipped_set", "clan_war");
@@ -223,6 +229,9 @@ namespace Gunz
                 Debug.LogError("[Gunz] Base character not found: " + (female ? BaseFemale : BaseMale));
                 throw new System.InvalidOperationException("Base character not found: " + (female ? BaseFemale : BaseMale));
             }
+            // v6 diagnostics: the base model DID load — say so, with the path.
+            Debug.Log("[Gunz] Spawn " + name + ": base OK path=" + (female ? BaseFemale : BaseMale)
+                + " female=" + female + " player=" + isPlayer);
             var go = Instantiate(prefab, spawn, Quaternion.identity);
             go.name = name;
             // The FBX root is the model itself — wrap it so the fighter
@@ -234,10 +243,24 @@ namespace Gunz
             var anim = go.GetComponent<Animator>() ?? go.AddComponent<Animator>();
             var slimmer = go.GetComponent<CharacterSlimmer>() ?? go.AddComponent<CharacterSlimmer>();
             slimmer.Apply();
+            // v6: add FighterRig EXPLICITLY here, before ProceduralAnimator,
+            // instead of relying on ProceduralAnimator.Awake to add it
+            // implicitly (Build #7 audit note — if the rig was never added,
+            // no bone lookup, no pose, no hair, and nothing said so).
+            var rig = go.GetComponent<FighterRig>() ?? go.AddComponent<FighterRig>();
+            rig.Setup();
+            Debug.Log("[Gunz] Spawn " + name + ": bones " + rig.FoundBoneCount()
+                + "/20 missing=" + rig.MissingBoneNames() + " rigReady=" + rig.Ready
+                + " slimmedHeight=" + slimmer.SlimmedHeight);
             // M2: procedural animation on the MODEL (bones live under it).
             var proc = go.GetComponent<ProceduralAnimator>() ?? go.AddComponent<ProceduralAnimator>();
             proc.IsBot = !isPlayer;
             proc.OnFootstep = () => sounds?.PlayStep();
+            // v6 diagnostics: animator present, enabled, and weapon props built?
+            Debug.Log("[Gunz] Spawn " + name + ": proc=" + (proc != null)
+                + " procEnabled=" + (proc != null && proc.enabled)
+                + " sword=" + (FindDeep(go.transform, "GoldenSword") != null)
+                + " gun=" + (FindDeep(go.transform, "BreakerShotgun") != null));
 
             var cc = wrapper.AddComponent<CharacterController>();
             cc.height = slimmer.SlimmedHeight;
@@ -261,34 +284,62 @@ namespace Gunz
 
             // Dress it: the player's equipped Store set; everyone else the
             // Clan War mix. Outfit failure must not kill the fighter.
+            // v6: outfit and hair in SEPARATE try/catches (Build #7 audit
+            // note — one ApplySet exception used to skip the hair too).
             try
             {
                 var look = isPlayer
                     ? OutfitSets.Find(GameMode.EquippedSetId)
                     : OutfitSets.Find("clan_war");
+                Debug.Log("[Gunz] Spawn " + name + ": dressing set=" + look.SetId);
                 OutfitAssembler.ApplySet(anim, look, female);
-                // Hair: Head bone lookup is by name now (Generic avatar
-                // broke the old HumanBodyBones lookup — it never added hair).
-                var rig = go.GetComponent<FighterRig>();
-                var head = rig != null ? rig.Head : null;
-                if (head != null)
-                {
-                    var hairPrefab = Resources.Load<GameObject>(
-                        "Characters/Quaternius/Hairstyles/" + (female ? "Hair_Long" : "Hair_SimpleParted"));
-                    if (hairPrefab != null)
-                    {
-                        var hair = Object.Instantiate(hairPrefab, head);
-                        hair.name = "Hair";
-                        hair.transform.localPosition = Vector3.zero;
-                        hair.transform.localRotation = Quaternion.identity;
-                    }
-                }
             }
             catch (System.Exception e)
             {
                 Debug.LogError("[Gunz] Outfit failed for " + name + ": " + e);
             }
+            try
+            {
+                // Hair: Head bone lookup is by name now (Generic avatar
+                // broke the old HumanBodyBones lookup — it never added hair).
+                var head = rig != null ? rig.Head : null;
+                if (head == null)
+                {
+                    Debug.LogWarning("[Gunz] Hair skipped for " + name + ": Head bone NULL");
+                }
+                else
+                {
+                    string hairName = female ? "Hair_Long" : "Hair_SimpleParted";
+                    var hairPrefab = Resources.Load<GameObject>(
+                        "Characters/Quaternius/Hairstyles/" + hairName);
+                    if (hairPrefab == null)
+                    {
+                        Debug.LogWarning("[Gunz] Hair not found for " + name + ": " + hairName);
+                    }
+                    else
+                    {
+                        var hair = Object.Instantiate(hairPrefab, head);
+                        hair.name = "Hair";
+                        hair.transform.localPosition = Vector3.zero;
+                        hair.transform.localRotation = Quaternion.identity;
+                        Debug.Log("[Gunz] Hair added for " + name + ": " + hairName);
+                    }
+                }
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogError("[Gunz] Hair failed for " + name + ": " + e);
+            }
             return wrapper;
+        }
+
+        // v6 diagnostics: find a child Transform by name, any depth.
+        private static Transform FindDeep(Transform root, string childName)
+        {
+            if (root == null) return null;
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                if (t.name == childName) return t;
+            return null;
         }
     }
 
