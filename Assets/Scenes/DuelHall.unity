@@ -10,7 +10,7 @@ OcclusionCullingSettings:
     smallestOccluder: 5
     smallestHole: 0.25
     backfaceThreshold: 100
-  m_SceneGUID: 00000000000000000000000000000000
+  m_SceneGUID: 06e1cd6b12034383b70d8f717eb1c79a
   m_OcclusionPortals: []
   m_OcclusionCullingData: {fileID: 0}
 --- !u!104 &2
