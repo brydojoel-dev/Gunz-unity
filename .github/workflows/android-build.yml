@@ -1,0 +1,38 @@
+# GameCI: build the Android APK/AAB on push to main (or manually).
+# Requires GitHub Secrets (added by the user himself): UNITY_LICENSE, UNITY_EMAIL,
+# UNITY_PASSWORD. See Docs/BUILD_ROUTES.md. Target API 36 for Play; APK for sideload.
+name: Build Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+jobs:
+  buildAndroid:
+    name: Build Android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space (GameCI images are large)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc 2>/dev/null || true
+          df -h
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-6000.3.30f1
+      - name: Build
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: 6000.3.30f1
+          targetPlatform: Android
+          buildMethod: Gunz.BuildScript.BuildAndroid
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gunz-android
+          path: Builds/Android
