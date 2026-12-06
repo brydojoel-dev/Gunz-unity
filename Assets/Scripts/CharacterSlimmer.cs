@@ -73,6 +73,13 @@ namespace Gunz
 
         public void Apply()
         {
+            // NOTE (M2): on this project's Generic avatar import,
+            // GetBoneTransform(HumanBodyBones.*) returns null for every
+            // bone, so this method silently does nothing. The real
+            // slimming now runs in FighterRig.ApplySlimming() (by bone
+            // NAME), called from ProceduralAnimator.Awake. Kept for
+            // compatibility — if the FBX ever ships with a Humanoid
+            // .meta, this path works again.
             if (animator == null || animator.avatar == null) return;
             foreach (var kv in BoneScales)
             {

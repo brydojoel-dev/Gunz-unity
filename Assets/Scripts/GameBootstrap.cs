@@ -1,10 +1,11 @@
-// Gunz — fresh Unity restart, M1.
-// Bootstrap: builds the Duel Hall, spawns the player (female, Clan War
-// mix outfit, slimmed Superhero base) and 1 bot, wires the camera and
-// the touch controls. Everything is built at runtime from Resources, so
-// the scene file only needs this component + a camera + a light.
-// M1 deliverable: 1 character, Duel Hall, movement + camera + touch +
-// aim lock, 1 bot. Not a full game.
+// Gunz — fresh Unity restart, M2.
+// Bootstrap: builds the map (Duel Hall or Town), spawns the fighters,
+// wires camera / touch / sound / match. Everything is built at runtime
+// from Resources, so the scene file only needs this component + camera.
+// M2: animations (ProceduralAnimator, no T-pose), Town map, Clan War
+// 4v4 with map rotation, all 23 outfits in the Store, procedural sound.
+// Modes: Duel = 4-player rotation, 1v1 bouts, winner stays. Clan War =
+// 4v4, 4 rounds to win, map rotates DuelHall <-> Town every round.
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -17,20 +18,18 @@ namespace Gunz
         public string BaseMale = "Characters/Quaternius/Base/Superhero_Male_FullBody";
 
         private MacroSequencer macroSequencer;
+        private MatchManager match;
+        private GameObject mapRoot;
+        private SoundBank sounds;
 
         void Start()
         {
             macroSequencer = new MacroSequencer();
+            sounds = gameObject.AddComponent<SoundBank>();
+            GameMode.EquippedSetId = PlayerPrefs.GetString("gunz_equipped_set", "clan_war");
 
-            // v3 — order matters. Build #3 went black after the Lobby:
-            // Start() used to spawn/dress the fighters FIRST and only
-            // then create the light, camera and UI. Any exception while
-            // spawning (bad model load, outfit rebind) aborted Start()
-            // and left a black, unlit scene with no controls. Now the
-            // light + camera + hall come first, and each fighter is
-            // spawned inside its own try/catch with a visible capsule
-            // fallback, so the game can never die black on this path.
-            // Light, so the hall is actually visible.
+            // Light + camera FIRST (v3 lesson: a spawn exception must never
+            // leave a black, unlit scene with no controls).
             var lightGo = new GameObject("Sun");
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Directional;
@@ -38,9 +37,6 @@ namespace Gunz
             lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
             RenderSettings.ambientIntensity = 0.6f;
 
-            // Camera first: prefer the scene camera (tag it MainCamera —
-            // the hand-written scenes left it Untagged, so Camera.main
-            // was null), else create one.
             var cam = Camera.main;
             if (cam == null)
             {
@@ -60,37 +56,138 @@ namespace Gunz
             var aimCam = cam.GetComponent<AimLockCamera>() ?? cam.gameObject.AddComponent<AimLockCamera>();
             aimCam.Fov = GameConstants.CameraFov;
 
-            // Duel Hall (floor, walls, 8 pillars, spawns).
-            var hall = gameObject.AddComponent<DuelHallBuilder>();
-            try { hall.Build(); }
-            catch (System.Exception e)
-            {
-                Debug.LogError("[Gunz] DuelHall build failed: " + e);
-            }
+            // Map (rebuilt on Clan War rotation).
+            mapRoot = new GameObject("MapRoot");
+            BuildMap(GameMode.Map);
 
-            // Player + bot, both on the slimmed free Superhero base.
-            // Each spawn is guarded: a failed fighter becomes a visible
-            // capsule WITH its controller, never a bare GameObject, so
-            // the lines below can never NullReference.
-            var player = SpawnFighterSafe("Player", hall.PlayerSpawn, true, Female);
-            var bot = SpawnFighterSafe("Bot", hall.BotSpawn, false, Female);
+            // Fighters, by mode.
+            match = gameObject.AddComponent<MatchManager>();
+            match.Mode = GameMode.Mode;
+            match.SetMap(GameMode.Map);
+            match.OnRotateMap = RebuildMap;
+            SpawnFighters();
+            match.StartMatch();
 
-            var pc = player.GetComponent<PlayerController>();
-            var bc = bot.GetComponent<BotController>();
-            if (bc != null) bc.Target = player.transform;
+            var pc = PlayerFighter();
+            aimCam.Target = pc != null ? pc.transform : null;
 
-            // Camera: arm 3.40 m, FOV 58, aim lock always ON.
-            aimCam.Target = player.transform;
-
-            // Touch controls.
+            // Touch controls + macro runner.
             var ui = gameObject.AddComponent<TouchControlsUI>();
             ui.Player = pc;
             ui.MacroSequencer = macroSequencer;
+            var runner = gameObject.AddComponent<MacroRunner>();
+            runner.Player = pc;
+            runner.Sequencer = macroSequencer;
+            ui.MacroRunner = runner;
 
-            // HUD: HP + version, top-left, plain text (M1 — no overlap).
+            // HUD: HP + mode + rounds.
             var hud = gameObject.AddComponent<HudText>();
             hud.Player = pc;
-            hud.Bot = bc;
+            hud.Match = match;
+        }
+
+        private PlayerController PlayerFighter()
+        {
+            foreach (var f in match.Fighters)
+                if (f.IsPlayer) return f.Player;
+            return null;
+        }
+
+        // --- map -------------------------------------------------------------
+        private void BuildMap(MapKind map)
+        {
+            if (map == MapKind.Town)
+            {
+                var town = mapRoot.AddComponent<TownBuilder>();
+                try { town.Build(); } catch (System.Exception e)
+                { Debug.LogError("[Gunz] Town build failed: " + e); }
+            }
+            else
+            {
+                var hall = mapRoot.AddComponent<DuelHallBuilder>();
+                try { hall.Build(); } catch (System.Exception e)
+                { Debug.LogError("[Gunz] DuelHall build failed: " + e); }
+            }
+        }
+
+        private void RebuildMap(MapKind map)
+        {
+            foreach (Transform child in mapRoot.transform) Object.Destroy(child.gameObject);
+            BuildMap(map);
+            // Fixed spawns after every rotation: team A south, team B north.
+            var town = mapRoot.GetComponent<TownBuilder>();
+            int a = 0, b = 0;
+            foreach (var f in match.Fighters)
+            {
+                if (f.Team == 0)
+                {
+                    f.Spawn = town != null ? town.TeamASpawns[a % 4]
+                        : new Vector3(-15f + a * 10f, 0f, 20f);
+                    a++;
+                }
+                else
+                {
+                    f.Spawn = town != null ? town.TeamBSpawns[b % 4]
+                        : new Vector3(-15f + b * 10f, 0f, -20f);
+                    b++;
+                }
+            }
+        }
+
+        // --- fighters ----------------------------------------------------------
+        private void SpawnFighters()
+        {
+            if (GameMode.Mode == MatchMode.ClanWar)
+            {
+                // 4v4: player + 3 allies (team 0) vs 4 enemies (team 1).
+                SpawnOne("Player", TeamSpawn(0, 0), true, 0, true);
+                for (int i = 0; i < 3; i++)
+                    SpawnOne("Ally" + (i + 1), TeamSpawn(0, i + 1), false, 0, i % 2 == 0);
+                for (int i = 0; i < 4; i++)
+                    SpawnOne("Enemy" + (i + 1), TeamSpawn(1, i), false, 1, i % 2 != 0);
+            }
+            else
+            {
+                // Duel rotation: player + 3 bots, 1v1 bouts in line.
+                SpawnOne("Player", DuelSpawn(0), true, 0, true);
+                for (int i = 0; i < 3; i++)
+                    SpawnOne("Bot" + (i + 1), DuelSpawn(i + 1), false, 1, i % 2 != 0);
+            }
+        }
+
+        private Vector3 TeamSpawn(int team, int index)
+        {
+            var town = mapRoot.GetComponent<TownBuilder>();
+            if (town != null)
+                return team == 0 ? town.TeamASpawns[index % 4] : town.TeamBSpawns[index % 4];
+            return team == 0
+                ? new Vector3(-15f + index * 10f, 0f, 20f)
+                : new Vector3(-15f + index * 10f, 0f, -20f);
+        }
+
+        private Vector3 DuelSpawn(int index)
+        {
+            var town = mapRoot.GetComponent<TownBuilder>();
+            if (town != null)
+                return index == 0 ? town.PlayerSpawn : town.BotSpawn + new Vector3((index - 1) * 8f - 8f, 0f, 0f);
+            return index == 0 ? new Vector3(0f, 0f, 20f)
+                : new Vector3((index - 1) * 10f - 10f, 0f, -20f);
+        }
+
+        private GameObject SpawnOne(string name, Vector3 spawn, bool isPlayer, int team, bool female)
+        {
+            var root = SpawnFighterSafe(name, spawn, isPlayer, female);
+            var pc = root.GetComponent<PlayerController>();
+            var bc = root.GetComponent<BotController>();
+            if (bc != null)
+            {
+                bc.Team = team;
+                bc.Match = match;
+                if (isPlayer) bc.Target = root.transform;
+            }
+            if (pc != null) pc.Match = match;
+            match.Register(root, team, isPlayer, name, spawn);
+            return root;
         }
 
         // Spawn with a visible fallback: never returns a fighter without
@@ -137,6 +234,10 @@ namespace Gunz
             var anim = go.GetComponent<Animator>() ?? go.AddComponent<Animator>();
             var slimmer = go.GetComponent<CharacterSlimmer>() ?? go.AddComponent<CharacterSlimmer>();
             slimmer.Apply();
+            // M2: procedural animation on the MODEL (bones live under it).
+            var proc = go.GetComponent<ProceduralAnimator>() ?? go.AddComponent<ProceduralAnimator>();
+            proc.IsBot = !isPlayer;
+            proc.OnFootstep = () => sounds?.PlayStep();
 
             var cc = wrapper.AddComponent<CharacterController>();
             cc.height = slimmer.SlimmedHeight;
@@ -145,24 +246,43 @@ namespace Gunz
 
             if (isPlayer)
             {
-                wrapper.AddComponent<PlayerController>();
-                // Face the bot (north).
+                var pc = wrapper.AddComponent<PlayerController>();
+                pc.Animator = proc;
+                pc.Sounds = sounds;
                 wrapper.transform.rotation = Quaternion.LookRotation(Vector3.back);
             }
             else
             {
-                wrapper.AddComponent<BotController>();
+                var bc = wrapper.AddComponent<BotController>();
+                bc.Animator = proc;
+                bc.Sounds = sounds;
                 wrapper.transform.rotation = Quaternion.LookRotation(Vector3.forward);
             }
 
-            // Dress it: Clan War mix (Ranger + Peasant, free MCO).
-            // Outfit failure must not kill the fighter: guard it.
+            // Dress it: the player's equipped Store set; everyone else the
+            // Clan War mix. Outfit failure must not kill the fighter.
             try
             {
-                OutfitAssembler.Dress(anim, female
-                    ? OutfitAssembler.ClanWarMixFemale
-                    : OutfitAssembler.ClanWarMixMale);
-                OutfitAssembler.AddHair(anim, female ? "Hair_Long" : "Hair_SimpleParted");
+                var look = isPlayer
+                    ? OutfitSets.Find(GameMode.EquippedSetId)
+                    : OutfitSets.Find("clan_war");
+                OutfitAssembler.ApplySet(anim, look, female);
+                // Hair: Head bone lookup is by name now (Generic avatar
+                // broke the old HumanBodyBones lookup — it never added hair).
+                var rig = go.GetComponent<FighterRig>();
+                var head = rig != null ? rig.Head : null;
+                if (head != null)
+                {
+                    var hairPrefab = Resources.Load<GameObject>(
+                        "Characters/Quaternius/Hairstyles/" + (female ? "Hair_Long" : "Hair_SimpleParted"));
+                    if (hairPrefab != null)
+                    {
+                        var hair = Object.Instantiate(hairPrefab, head);
+                        hair.name = "Hair";
+                        hair.transform.localPosition = Vector3.zero;
+                        hair.transform.localRotation = Quaternion.identity;
+                    }
+                }
             }
             catch (System.Exception e)
             {
@@ -172,21 +292,19 @@ namespace Gunz
         }
     }
 
-    // Minimal HUD: HP + version, top-left. Kept tiny so text cannot overlap.
+    // Minimal HUD: HP + mode + rounds, top-left. Kept tiny so text cannot overlap.
     public class HudText : MonoBehaviour
     {
         public PlayerController Player;
-        public BotController Bot;
+        public MatchManager Match;
         private UnityEngine.UI.Text text;
+        private GameObject lobbyBtn;
 
         void Start()
         {
             var canvas = Object.FindFirstObjectByType<Canvas>();
             if (canvas == null)
             {
-                // No canvas yet (TouchControlsUI Start may not have run):
-                // make our own instead of parenting to a bare GameObject,
-                // where the HUD would never render.
                 var canvasGo = new GameObject("HUDCanvas");
                 canvas = canvasGo.AddComponent<Canvas>();
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -197,21 +315,56 @@ namespace Gunz
             var rt = go.AddComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(20f, -20f);
-            rt.sizeDelta = new Vector2(500f, 60f);
+            rt.sizeDelta = new Vector2(900f, 90f);
             text = go.AddComponent<UnityEngine.UI.Text>();
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (font != null) text.font = font;
             text.fontSize = 28;
             text.color = Color.white;
             text.alignment = TextAnchor.UpperLeft;
+
+            lobbyBtn = new GameObject("LobbyButton");
+            lobbyBtn.transform.SetParent(canvas.transform, false);
+            var brt = lobbyBtn.AddComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.5f, 0.5f); brt.anchorMax = new Vector2(0.5f, 0.5f);
+            brt.anchoredPosition = new Vector2(0f, -200f);
+            brt.sizeDelta = new Vector2(400f, 110f);
+            var img = lobbyBtn.AddComponent<Image>();
+            img.color = new Color(0.8f, 0.65f, 0.1f, 1f);
+            var btn = lobbyBtn.AddComponent<Button>();
+            btn.targetGraphic = img;
+            btn.onClick.AddListener(() => Match?.ReturnToLobby());
+            var label = new GameObject("Label");
+            label.transform.SetParent(lobbyBtn.transform, false);
+            var lrt = label.AddComponent<RectTransform>();
+            lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one;
+            lrt.offsetMin = Vector2.zero; lrt.offsetMax = Vector2.zero;
+            var ltext = label.AddComponent<UnityEngine.UI.Text>();
+            ltext.text = "LOBBY";
+            if (font != null) ltext.font = font;
+            ltext.fontSize = 40;
+            ltext.color = Color.white;
+            ltext.alignment = TextAnchor.MiddleCenter;
+            lobbyBtn.SetActive(false);
         }
 
         void Update()
         {
             if (text == null) return;
             int php = Player != null ? Player.Hp : 0;
-            int bhp = Bot != null ? Bot.Hp : 0;
-            text.text = $"GUNZ M1  •  YOU {php} HP  •  BOT {bhp} HP";
+            int alive = 0, enemies = 0;
+            if (Match != null)
+                foreach (var f in Match.Fighters)
+                    if (f.IsAlive && !f.Waiting) { alive++; if (f.Team != 0) enemies++; }
+            string mode = Match != null && Match.Mode == MatchMode.ClanWar
+                ? $"CLAN WAR R{Match.Round}  {Match.Score[0]}-{Match.Score[1]}"
+                : "DUEL";
+            text.text = $"GUNZ M2  •  {mode}  •  YOU {php} HP  •  ENEMIES {enemies}  •  ALIVE {alive}";
+            if (Match != null && Match.MatchOver)
+            {
+                text.text = $"GUNZ M2  •  {Match.ResultText}  •  {Match.Score[0]}-{Match.Score[1]}";
+                if (lobbyBtn != null) lobbyBtn.SetActive(true);
+            }
         }
     }
 }

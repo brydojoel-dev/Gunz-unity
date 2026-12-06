@@ -18,6 +18,18 @@ namespace Gunz
         public Vector3 PlayerSpawn = new Vector3(0f, 0f, 20f);
         public Vector3 BotSpawn = new Vector3(0f, 0f, -20f);
 
+        // Clan War team spawns (south = team 0, north = team 1).
+        public Vector3[] TeamASpawns = new[]
+        {
+            new Vector3(-15f, 0f, 20f), new Vector3(-5f, 0f, 22f),
+            new Vector3(5f, 0f, 22f), new Vector3(15f, 0f, 20f),
+        };
+        public Vector3[] TeamBSpawns = new[]
+        {
+            new Vector3(-15f, 0f, -20f), new Vector3(-5f, 0f, -22f),
+            new Vector3(5f, 0f, -22f), new Vector3(15f, 0f, -20f),
+        };
+
         private Material floorMat;
         private Material wallMat;
         private Material pillarMat;
@@ -59,17 +71,20 @@ namespace Gunz
             float h = GameConstants.PillarHeight;
             var pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             pillar.name = "Pillar";
+            pillar.transform.SetParent(transform, false);
             pillar.transform.position = pos + Vector3.up * (h / 2f);
             pillar.transform.localScale = new Vector3(radius * 2f, h / 2f, radius * 2f);
             pillar.GetComponent<Renderer>().material = pillarMat;
             // Base + cap, like the original hall.
             var baseObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             baseObj.name = "PillarBase";
+            baseObj.transform.SetParent(transform, false);
             baseObj.transform.position = pos + Vector3.up * 0.5f;
             baseObj.transform.localScale = new Vector3(radius * 2f + 1f, 0.5f, radius * 2f + 1f);
             baseObj.GetComponent<Renderer>().material = pillarMat;
             var cap = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             cap.name = "PillarCap";
+            cap.transform.SetParent(transform, false);
             cap.transform.position = pos + Vector3.up * (h - 0.5f);
             cap.transform.localScale = new Vector3(radius * 2f + 1f, 0.5f, radius * 2f + 1f);
             cap.GetComponent<Renderer>().material = pillarMat;
@@ -79,6 +94,7 @@ namespace Gunz
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
+            go.transform.SetParent(transform, false);
             go.transform.position = pos;
             go.transform.localScale = size;
             go.GetComponent<Renderer>().material = mat;

@@ -202,6 +202,21 @@ first build. Nothing here needs the user's password.
 - **Next build:** push v4, then run Build #5 in Build Automation on
   the new commit. Do NOT replay Build #4.
 
+## Build #5 result (2026-12-06, Unity Build Automation)
+
+- **SUCCEEDED, pushed as `7a723cd`, and tested on the real phone:
+  the Duel Hall now LOADS — no black screen.** The v4 scene fix
+  (Transform `m_GameObject`) + v3 (URP removal) both landed in this
+  build.
+- **But the user reports: *"There no animations characters are stuck
+  in a Jesus stance"* — T-pose, no animations.** That is M1 working as
+  built (M1 had no animation system at all — bind-pose guard only),
+  and it is what M2 fixes. See `Docs/M2_ANIMATIONS.md`.
+- User then asked for all of it at once: animations + Town + all
+  outfits + Clan War + sound, in one build — that is M2 (v5 zip,
+  Build #6). Next build: push v5, run Build #6 on the NEW commit —
+  check its hash is not `7a723cd`.
+
 ## What is NOT done / not verified
 
 - **C# compile check: PASSED (stub-based, not Unity).** All 16 C# files

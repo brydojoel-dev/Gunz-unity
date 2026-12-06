@@ -19,6 +19,7 @@ namespace Gunz
     {
         public PlayerController Player;
         public MacroSequencer MacroSequencer;
+        public MacroRunner MacroRunner;
 
         private Vector2 stickOrigin;
         private Vector2 stickValue;
@@ -75,42 +76,106 @@ namespace Gunz
 
             // Direction stick, bottom-left (118 px ring).
             AddStick(new Vector2(120f, 160f), GameConstants.StickRingPx);
-            // Right cluster, bottom to top (portrait).
+            // Right cluster, bottom to top (portrait). Any manual move
+            // press cancels the active macro (new move always wins).
             AddButton("SHOOT", new Vector2(880f, 200f), GameConstants.ShootPx,
-                () => { aiming = true; Player?.FireShotgun(); },
+                () => { MacroRunner?.Cancel(); aiming = true; Player?.FireShotgun(); },
                 () => { aiming = false; });
             AddButton("SLASH", new Vector2(760f, 320f), GameConstants.SlashPx,
-                () => { aiming = true; Player?.Slash(); },
+                () => { MacroRunner?.Cancel(); aiming = true; Player?.Slash(); },
                 () => { aiming = false; Player?.ReleaseSwordCharge(); });
             AddButton("JUMP", new Vector2(1000f, 340f), GameConstants.JumpPx,
-                () => Player?.Jump(), null);
+                () => { MacroRunner?.Cancel(); Player?.Jump(); }, null);
             AddButton("DASH", new Vector2(880f, 460f), GameConstants.DashPx,
-                () => Player?.Dash(), null);
+                () => { MacroRunner?.Cancel(); Player?.Dash(); }, null);
             AddButton("BLOCK", new Vector2(720f, 480f), GameConstants.BlockFlipPx,
-                () => Player?.SetBlock(true),
+                () => { MacroRunner?.Cancel(); Player?.SetBlock(true); },
                 () => Player?.SetBlock(false));
             AddButton("FLIP", new Vector2(620f, 380f), GameConstants.BlockFlipPx,
-                () => Player?.SwordFlip(), null);
+                () => { MacroRunner?.Cancel(); Player?.SwordFlip(); }, null);
             // Weapon cluster, top-right: one tap = weapon out + fire/slash.
             AddButton("SG1", new Vector2(880f, 1680f), 64f,
-                () => { Player?.SwitchWeapon(PlayerController.WeaponKind.SG1); Player?.FireShotgun(); }, null);
+                () => { MacroRunner?.Cancel(); Player?.SwitchWeapon(PlayerController.WeaponKind.SG1); Player?.FireShotgun(); }, null);
             AddButton("SG2", new Vector2(760f, 1680f), 64f,
-                () => { Player?.SwitchWeapon(PlayerController.WeaponKind.SG2); Player?.FireShotgun(); }, null);
+                () => { MacroRunner?.Cancel(); Player?.SwitchWeapon(PlayerController.WeaponKind.SG2); Player?.FireShotgun(); }, null);
             AddButton("SWORD", new Vector2(1000f, 1680f), 64f,
-                () => { Player?.SwitchWeapon(PlayerController.WeaponKind.Sword); Player?.Slash(); }, null);
-            // Macro cluster, right side (M1: 4 core macros; all 13 at M2).
-            float macroY = 900f;
-            foreach (var id in new[] { "slash_shot", "butterfly", "half_step", "rss" })
-            {
-                var def = MacroLibrary.All.Find(m => m.Id == id);
-                if (def == null) continue;
-                string label = def.Name.ToUpper();
-                var captured = def;
-                AddButton(label, new Vector2(980f, macroY), 56f,
-                    () => MacroSequencer?.Start(captured), null);
-                macroY += 110f;
-            }
+                () => { MacroRunner?.Cancel(); Player?.SwitchWeapon(PlayerController.WeaponKind.Sword); Player?.Slash(); }, null);
+            // Macro cluster, right side — ALL 13 macros (M2). Two columns
+            // of small wide buttons so they fit without crowding the
+            // SHOOT/SLASH cluster (bottom) or the weapons (top).
+            AddAllMacroButtons();
             LoadSavedPositions();
+        }
+
+        // All 13 macros, two columns (x 830 / 985), y 700..1560.
+        // Hold-to-repeat macros (RSS, Half Step RSS) loop while held.
+        private void AddAllMacroButtons()
+        {
+            var labels = new System.Collections.Generic.Dictionary<string, string>
+            {
+                { "slash_shot", "SLASH SHOT" }, { "butterfly", "BUTTERFLY" },
+                { "double_butterfly", "DBL BFLY" }, { "triple_butterfly", "TPL BFLY" },
+                { "half_step", "HALF STEP" }, { "double_half_step", "DBL HSTEP" },
+                { "late_dash", "LATE DASH" }, { "rss", "RSS" },
+                { "half_step_rss", "HS RSS" }, { "reload_slash_shot", "R SLASH" },
+                { "reload_half_step", "R HSTEP" }, { "forbidden_step", "FORBIDDEN" },
+                { "swap_weapon_dash", "SWAP DASH" },
+            };
+            string[] ids =
+            {
+                "slash_shot", "butterfly", "double_butterfly", "triple_butterfly",
+                "half_step", "double_half_step", "late_dash", "rss",
+                "half_step_rss", "reload_slash_shot", "reload_half_step",
+                "forbidden_step", "swap_weapon_dash",
+            };
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var def = MacroLibrary.All.Find(m => m.Id == ids[i]);
+                if (def == null) continue;
+                var captured = def;
+                float x = i % 2 == 0 ? 830f : 985f;
+                float y = 1560f - (i / 2) * 125f;
+                string label = labels.TryGetValue(def.Id, out var l) ? l : def.Name.ToUpper();
+                AddMacroButton(label, new Vector2(x, y),
+                    () =>
+                    {
+                        if (MacroRunner != null) MacroRunner.HoldActive = true;
+                        MacroSequencer?.Start(captured);
+                    },
+                    () => { if (MacroRunner != null) MacroRunner.HoldActive = false; });
+            }
+        }
+
+        // Wide short button for macro labels (AddButton is square).
+        private void AddMacroButton(string label, Vector2 pos,
+            System.Action onDown, System.Action onUp)
+        {
+            var go = new GameObject("Btn_" + label);
+            go.transform.SetParent(canvas.transform, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = Vector2.zero;
+            rt.anchoredPosition = LoadPosition(label, pos);
+            rt.sizeDelta = new Vector2(140f, 56f);
+            var img = go.AddComponent<Image>();
+            img.color = new Color(0.1f, 0.1f, 0.15f, 0.55f);
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            var txt = new GameObject("Label");
+            txt.transform.SetParent(go.transform, false);
+            var trt = txt.AddComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero; trt.offsetMax = Vector2.zero;
+            var text = txt.AddComponent<Text>();
+            text.text = label;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.fontSize = 18;
+            text.color = Color.white;
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font != null) text.font = font;
+            var trig = go.AddComponent<EventTrigger>();
+            if (onDown != null) AddTrigger(trig, EventTriggerType.PointerDown, _ => onDown());
+            if (onUp != null) AddTrigger(trig, EventTriggerType.PointerUp, _ => onUp());
+            buttons[label] = rt;
         }
 
         private void AddStick(Vector2 center, float ringPx)

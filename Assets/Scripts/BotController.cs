@@ -12,10 +12,18 @@ namespace Gunz
     {
         public int Hp = GameConstants.HpBotDuel;
         public bool IsAlive => Hp > 0;
+        public int Team;                 // 0 = player side (ally), 1 = enemy side
+        public bool Frozen;              // MatchManager: waiting out a bout
+        public bool IsAlly => Team == 0;
 
-        public Transform Target; // the player
+        public Transform Target; // the player (legacy; Match overrides)
         public float AggroRange = 30f;
         public float PreferredRange = 12f;
+
+        // M2: animation + sound + match, wired by GameBootstrap after spawn.
+        public ProceduralAnimator Animator { get; set; }
+        public SoundBank Sounds { get; set; }
+        public MatchManager Match { get; set; }
 
         private CharacterController controller;
         private CharacterSlimmer slimmer;
@@ -40,7 +48,16 @@ namespace Gunz
 
         void Update()
         {
-            if (!IsAlive || Target == null) return;
+            FeedAnimator();
+            if (!IsAlive || Frozen) return;
+            // Target: nearest living enemy via the MatchManager (Clan War
+            // teams, Duel rotation); fall back to the legacy Target.
+            if (Match != null)
+            {
+                var enemy = Match.NearestEnemy(transform, Team);
+                Target = enemy != null ? enemy.Root.transform : null;
+            }
+            if (Target == null) return;
             float dt = Time.deltaTime;
             decisionTimer -= dt;
 
@@ -84,10 +101,43 @@ namespace Gunz
                 burstTimer = Random.Range(0.7f, 1.4f);
                 FireBurst(dir, dist);
             }
+
+            // Close range: slash instead of shooting.
+            if (dist < 3f)
+            {
+                slashTimer -= dt;
+                if (slashTimer <= 0f)
+                {
+                    slashTimer = 1.2f;
+                    Animator?.PlaySlash();
+                    Sounds?.PlaySwing();
+                    var pc = Target.GetComponent<PlayerController>();
+                    if (pc != null && pc.IsAlive) { pc.TakeDamage(15); Sounds?.PlayHit(); }
+                    var ally = Target.GetComponent<BotController>();
+                    if (ally != null && ally.IsAlive) { ally.TakeDamage(15); Sounds?.PlayHit(); }
+                }
+            }
+        }
+
+        private float slashTimer;
+
+        private void FeedAnimator()
+        {
+            if (Animator == null) return;
+            Animator.MoveSpeed = Frozen || !IsAlive ? 0f
+                : Mathf.Clamp01(new Vector2(velocity.x, velocity.z).magnitude / GameConstants.WalkSpeed);
+            Animator.Grounded = controller != null && controller.isGrounded;
+            Animator.Dashing = false;
+            Animator.Tumbling = false;
+            Animator.Blocking = false;
+            Animator.Weapon = PlayerController.WeaponKind.SG1;
+            Animator.SwordCharge = 0f;
         }
 
         private void FireBurst(Vector3 dir, float dist)
         {
+            Animator?.PlayShoot();
+            Sounds?.PlayShot();
             // Predictive lead: target velocity * time-to-target, capped.
             var pc = Target.GetComponent<PlayerController>();
             Vector3 aim = Target.position + Vector3.up * 1.3f;
@@ -96,14 +146,38 @@ namespace Gunz
                 // Player velocity is not exposed; lead by facing + strafe.
                 aim += Target.forward * Mathf.Min(dist * 0.15f, 2f);
             }
-            // M2: spawn pellets / raycast. M1: burst is a state + aim debug.
             Debug.DrawRay(transform.position + Vector3.up * 1.4f,
                 (aim - transform.position).normalized * dist, Color.red, 0.3f);
+            // A burst can hit: 1 in 3 bursts lands 10 damage on the target.
+            if (Random.value < 0.33f)
+            {
+                if (pc != null && pc.IsAlive) { pc.TakeDamage(10); Sounds?.PlayHit(); }
+                var ally = Target.GetComponent<BotController>();
+                if (ally != null && ally.IsAlive) { ally.TakeDamage(10); Sounds?.PlayHit(); }
+            }
+        }
+
+        // Sword flip launch: knocked into the air.
+        public void Launch(float upSpeed)
+        {
+            velocity.y = upSpeed;
         }
 
         public void TakeDamage(int amount)
         {
+            if (!IsAlive) return;
             Hp = Mathf.Max(0, Hp - amount);
+            Animator?.PlayHurt();
+            Sounds?.PlayHit();
+            if (Hp <= 0) Animator?.PlayDeath();
+        }
+
+        public void Respawn()
+        {
+            Hp = Team == 0 ? GameConstants.HpAlly : GameConstants.HpBotDuel;
+            Frozen = false;
+            velocity = Vector3.zero;
+            Animator?.Respawn();
         }
     }
 }

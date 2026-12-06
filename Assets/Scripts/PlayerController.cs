@@ -22,6 +22,8 @@ namespace Gunz
         public WeaponKind Weapon = WeaponKind.Sword;
         public int Hp = GameConstants.HpPlayer;
         public bool IsAlive => Hp > 0;
+        // Frozen by the MatchManager (Duel: waiting out a bout).
+        public bool Frozen;
 
         // Shotgun: 6 shells, 5 pellets per shot. Not 2x5.
         public int ShellsSG1 = GameConstants.ShotgunShells;
@@ -30,6 +32,11 @@ namespace Gunz
         // Sword charge: hold primary attack to charge a massive slash.
         public float SwordCharge { get; private set; }
         public bool IsBlocking { get; private set; }
+
+        // M2: animation + sound, wired by GameBootstrap after spawn.
+        public ProceduralAnimator Animator { get; set; }
+        public SoundBank Sounds { get; set; }
+        public MatchManager Match { get; set; }
 
         private CharacterController controller;
         private CharacterSlimmer slimmer;
@@ -44,6 +51,7 @@ namespace Gunz
         public Vector2 MoveInput { set { moveInput = Vector2.ClampMagnitude(value, 1f); } }
         public bool IsDashing => dashTimer > 0f;
         public bool IsGrounded => controller != null && controller.isGrounded;
+        public float Speed01 => new Vector2(velocity.x, velocity.z).magnitude / GameConstants.WalkSpeed;
 
         void Awake()
         {
@@ -62,7 +70,8 @@ namespace Gunz
 
         void Update()
         {
-            if (!IsAlive) return;
+            FeedAnimator();
+            if (!IsAlive || Frozen) return;
             float dt = Time.deltaTime;
 
             if (IsGrounded) coyoteTimer = GameConstants.CoyoteTime;
@@ -108,8 +117,24 @@ namespace Gunz
             controller.Move(velocity * dt);
         }
 
+        // Feed the procedural animator every frame, even when frozen/dead,
+        // so the fighter idles in stance instead of freezing mid-pose.
+        private void FeedAnimator()
+        {
+            if (Animator == null) return;
+            Animator.MoveSpeed = Frozen || !IsAlive ? 0f : Mathf.Clamp01(Speed01);
+            Animator.Grounded = IsGrounded;
+            Animator.Dashing = IsDashing;
+            Animator.Tumbling = isTumbling;
+            Animator.TumbleProgress = isTumbling ? 1f - tumbleTimer / 0.45f : 0f;
+            Animator.Blocking = IsBlocking;
+            Animator.Weapon = Weapon;
+            Animator.SwordCharge = SwordCharge;
+        }
+
         public void Jump()
         {
+            if (Frozen) return;
             if (coyoteTimer <= 0f || dashTimer > 0f) return;
             velocity.y = GameConstants.JumpVelocity;
             coyoteTimer = 0f;
@@ -117,6 +142,7 @@ namespace Gunz
 
         public void Dash()
         {
+            if (Frozen) return;
             if (dashTimer > 0f) return;
             Vector3 dir = moveInput.sqrMagnitude > 0.01f
                 ? new Vector3(moveInput.x, 0f, moveInput.y)
@@ -142,22 +168,70 @@ namespace Gunz
 
         public void Slash()
         {
+            if (Frozen) return;
             if (Weapon != WeaponKind.Sword) SwitchWeapon(WeaponKind.Sword);
-            // M2: play slash animation + hit test. M1: slash is a state.
+            Animator?.PlaySlash();
+            Sounds?.PlaySwing();
+            // Melee hit: nearest living enemy in front, within sword reach.
+            var target = NearestEnemy(2.4f);
+            if (target != null)
+            {
+                target.TakeDamage(35);
+                Sounds?.PlayClang();
+                Sounds?.PlayHit();
+            }
+        }
+
+        private BotController NearestEnemy(float range)
+        {
+            BotController best = null;
+            float bestD = range;
+            foreach (var b in Object.FindObjectsByType<BotController>(FindObjectsSortMode.None))
+            {
+                if (b == null || !b.IsAlive || b.Frozen) continue;
+                if (Match != null && b.Team == 0) continue; // allies, not enemies
+                Vector3 to = b.transform.position - transform.position;
+                float d = to.magnitude;
+                if (d < bestD && Vector3.Dot(to.normalized, transform.forward) > 0.2f)
+                { bestD = d; best = b; }
+            }
+            return best;
         }
 
         public void FireShotgun()
         {
+            if (Frozen) return;
             if (Weapon != WeaponKind.SG1 && Weapon != WeaponKind.SG2)
                 SwitchWeapon(WeaponKind.SG1);
             int shells = Weapon == WeaponKind.SG1 ? ShellsSG1 : ShellsSG2;
             if (shells <= 0) { Reload(); return; }
             if (Weapon == WeaponKind.SG1) ShellsSG1--; else ShellsSG2--;
-            // M2: spawn 5 pellets (hitscan raycasts). M1: fire is a state.
+            Animator?.PlayShoot();
+            Sounds?.PlayShot();
+            // 5 pellets, hitscan with spread.
+            Vector3 origin = transform.position + Vector3.up * 1.4f;
+            for (int i = 0; i < GameConstants.ShotgunPellets; i++)
+            {
+                Vector3 dir = transform.forward
+                    + transform.right * Random.Range(-0.06f, 0.06f)
+                    + Vector3.up * Random.Range(-0.04f, 0.04f);
+                if (Physics.Raycast(origin, dir.normalized, out var hit, 40f))
+                {
+                    var bot = hit.collider.GetComponentInParent<BotController>();
+                    if (bot != null && bot.IsAlive)
+                    {
+                        bot.TakeDamage(8);
+                        Sounds?.PlayHit();
+                    }
+                }
+            }
         }
 
         public void Reload()
         {
+            if (Frozen) return;
+            Animator?.PlayReload();
+            Sounds?.PlayReload();
             if (Weapon == WeaponKind.SG1) ShellsSG1 = GameConstants.ShotgunShells;
             else if (Weapon == WeaponKind.SG2) ShellsSG2 = GameConstants.ShotgunShells;
         }
@@ -175,20 +249,46 @@ namespace Gunz
             // Stay on the swapped weapon — no auto-switch back, no auto-sheath.
             Weapon = next;
             SwordCharge = 0f;
+            Animator?.SetWeapon(next);
         }
 
         public void SetBlock(bool on) { IsBlocking = on; }
 
         // Sword flip = uppercut launch (not a backflip): launches the enemy.
-        public void SwordFlip() { /* M2: uppercut + launch force on hit */ }
+        public void SwordFlip()
+        {
+            if (Frozen) return;
+            Animator?.PlayFlip();
+            Sounds?.PlayFlip();
+            var target = NearestEnemy(3f);
+            if (target != null)
+            {
+                target.TakeDamage(20);
+                target.Launch(9f);
+                Sounds?.PlayHit();
+            }
+        }
 
         public void ChargeSword(float dt) { SwordCharge = Mathf.Min(1f, SwordCharge + dt); }
         public void ReleaseSwordCharge() { SwordCharge = 0f; }
 
         public void TakeDamage(int amount)
         {
+            if (!IsAlive) return;
             if (IsBlocking) amount /= 4; // block deflects most of the hit
             Hp = Mathf.Max(0, Hp - amount);
+            Animator?.PlayHurt();
+            Sounds?.PlayHit();
+            if (Hp <= 0) Animator?.PlayDeath();
+        }
+
+        public void Respawn()
+        {
+            Hp = GameConstants.HpPlayer;
+            Frozen = false;
+            velocity = Vector3.zero;
+            moveInput = Vector2.zero;
+            Animator?.Respawn();
         }
     }
 }
