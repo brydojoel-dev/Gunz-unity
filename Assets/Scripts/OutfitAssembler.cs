@@ -61,7 +61,11 @@ namespace Gunz
                             pieceBones.Add(b);
                     }
                     smr.bones = pieceBones.ToArray();
-                    smr.rootBone = baseAnimator.GetBoneTransform(HumanBodyBones.Hips);
+                    // Generic (non-Humanoid) avatar import => Hips is null.
+                    // A null rootBone leaves the piece unskinned; fall back
+                    // to the base transform so the piece still renders.
+                    smr.rootBone = baseAnimator.GetBoneTransform(HumanBodyBones.Hips)
+                        ?? baseAnimator.transform;
                 }
             }
         }

@@ -56,7 +56,8 @@ namespace Gunz
             rt.sizeDelta = new Vector2(900f, 120f);
             var text = go.AddComponent<Text>();
             text.text = s;
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font != null) text.font = font;
             text.fontSize = size;
             text.color = Color.white;
             text.alignment = TextAnchor.MiddleCenter;

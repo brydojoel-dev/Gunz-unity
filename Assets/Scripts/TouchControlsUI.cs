@@ -181,7 +181,8 @@ namespace Gunz
             text.alignment = TextAnchor.MiddleCenter;
             text.fontSize = 22;
             text.color = Color.white;
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font != null) text.font = font;
             var trig = go.AddComponent<EventTrigger>();
             if (onDown != null) AddTrigger(trig, EventTriggerType.PointerDown, _ => onDown());
             if (onUp != null) AddTrigger(trig, EventTriggerType.PointerUp, _ => onUp());

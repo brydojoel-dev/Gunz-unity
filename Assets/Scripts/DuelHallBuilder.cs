@@ -87,9 +87,14 @@ namespace Gunz
 
         private static Material MakeMat(Color c)
         {
-            // URP Lit if available, else Standard — works in both.
-            var shader = Shader.Find("Universal Render Pipeline/Lit")
-                ?? Shader.Find("Standard");
+            // Built-in Render Pipeline only. The project has NO URP
+            // Render Pipeline Asset assigned (no ProjectSettings.asset /
+            // GraphicsSettings at all), so the URP Lit shader does NOT
+            // render under the default Built-in pipeline — that is what
+            // made the Duel Hall black on the phone in Build #3. The URP
+            // package was removed from Packages/manifest.json in v3 for
+            // the same reason. Standard always renders here.
+            var shader = Shader.Find("Standard");
             var mat = new Material(shader);
             mat.color = c;
             return mat;

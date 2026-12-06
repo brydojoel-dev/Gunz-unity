@@ -47,6 +47,7 @@ namespace Gunz
             Vector3 toTarget = Target.position - transform.position;
             toTarget.y = 0f;
             float dist = toTarget.magnitude;
+            if (dist < 0.01f) return; // same spot: no direction to face
             hasTarget = dist < AggroRange;
             if (!hasTarget) return;
 

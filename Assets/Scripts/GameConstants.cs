@@ -1,5 +1,6 @@
 // Gunz — fresh Unity restart. Game constants, ported from the user spec (not Godot code).
-// Unity 6.3 LTS, URP. No scenes / prefabs yet — design reference + CI scaffold.
+// Unity 6000.3, Built-in Render Pipeline (URP was removed in v3 — no
+// pipeline asset was ever assigned, so URP shaders rendered black).
 namespace Gunz
 {
     public static class GameConstants
